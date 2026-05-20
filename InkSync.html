@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>InkSync Multiplayer</title>
+    
+    <!-- Tailwind CSS & FontAwesome for sleek dark UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- P2P Sync Library for serverless multiplayer -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap');
+        
+        body {
+            font-family: 'Outfit', sans-serif;
+            background-color: #0b0f19;
+            overflow-x: hidden;
+            touch-action: none; /* Prevents mobile pull-to-refresh while drawing */
+        }
+
+        /* Custom scrollbar for dark mode vibe */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+        
+        .fade-in { animation: fadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        /* Canvas container sizing constraints */
+        #canvas-container { position: relative; width: 100%; height: 100%; min-height: 350px; }
+        canvas { touch-action: none; cursor: crosshair; }
+    </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col selection:bg-indigo-500/30">
+
+    <!-- Screen 1: Auth / Lobby System -->
+    <div id="auth-screen" class="flex-1 flex items-center justify-center p-4 fade-in">
+        <div class="bg-slate-900/80 border border-slate-800 p-8 rounded-2xl w-full max-w-md backdrop-blur-xl shadow-2xl shadow-indigo-950/20">
+            <div class="text-center mb-8">
+                <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-600/20 text-indigo-400 text-3xl mb-4 border border-indigo-500/30">
+                    <i class="fa-solid fa-palette"></i>
+                </div>
+                <h1 class="text-3xl font-extrabold tracking-tight bg-gradient-to-r from-indigo-400 to-violet-400 bg-clip-text text-transparent">InkSync Arcade</h1>
+                <p class="text-slate-400 text-sm mt-2">Real-time collaborative canvas</p>
+            </div>
+
+            <form id="login-form" onsubmit="handleLogin(event)" class="space-y-5">
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Your Nickname</label>
+                    <div class="relative">
+                        <i class="fa-solid fa-user absolute left-4 top-3.5 text-slate-500 text-sm"></i>
+                        <input type="text" id="username" required maxlength="12" placeholder="e.g., Picasso99" 
+                               class="w-full bg-slate-950 border border-slate-800 rounded-xl py-3 pl-11 pr-4 text-slate-100 focus:outline-none focus:border-indigo-500 transition-all text-sm">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4 pt-2">
+                    <button type="submit" onclick="setAction('create')" class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-3 px-4 rounded-xl transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2 text-sm active:scale-95">
+                        <i class="fa-solid fa-plus"></i> Create Room
+                    </button>
+                    <button type="submit" onclick="setAction('join')" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold py-3 px-4 rounded-xl transition-all flex items-center justify-center gap-2 text-sm active:scale-95">
+                        <i class="fa-solid fa-right-to-bracket"></i> Join Game
+                    </button>
+                </div>
+                
+                <div id="room-input-container" class="hidden animate-fade-in pt-2">
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Room Code</label>
+                    <input type="text" id="room-id" placeholder="Enter 6-digit code" maxlength="6"
+                           class="w-full bg-slate-950 border border-slate-800 rounded-xl py-3 px-4 text-center tracking-widest font-mono uppercase text-indigo-400 focus:outline-none focus:border-indigo-500 transition-all text-sm">
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Screen 2: Main Game Dashboard -->
+    <div id="game-screen" class="hidden flex-1 flex flex-col md:flex-row h-screen p-3 gap-3 overflow-hidden fade-in">
+        
+        <!-- Left Side: Interactive Tools & Canvas Core -->
+        <div class="flex-1 flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+            <!-- Header Status Ribbon -->
+            <div class="bg-slate-950/60 border-b border-slate-800 p-3 px-4 flex items-center justify-between flex-wrap gap-2">
+                <div class="flex items-center gap-3">
+                    <span class="flex h-2.5 w-2.5 relative">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                    </span>
+                    <div class="text-sm">
+                        <span class="text-slate-400 font-light">Room:</span> 
+                        <span id="display-room" class="font-mono font-bold text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 uppercase tracking-wider ml-1">-----</span>
+                    </div>
+                </div>
+                
+                <!-- Quick Tool Strip -->
+                <div class="flex items-center gap-2 bg-slate-900 p-1 rounded-xl border border-slate-800">
+                    <button onclick="setTool('brush')" id="tool-brush" class="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-sm transition-all shadow-md" title="Brush"><i class="fa-solid fa-paint-brush"></i></button>
+                    <button onclick="setTool('eraser')" id="tool-eraser" class="w-9 h-9 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200 flex items-center justify-center text-sm transition-all" title="Eraser"><i class="fa-solid fa-eraser"></i></button>
+                    <div class="w-px h-5 bg-slate-800 mx-1"></div>
+                    <button onclick="clearCanvasLocal(true)" class="w-9 h-9 rounded-lg text-rose-400 hover:bg-rose-500/10 flex items-center justify-center text-sm transition-all" title="Clear Canvas"><i class="fa-solid fa-trash-can"></i></button>
+                </div>
+            </div>
+
+            <!-- Drawing Canvas Workspace -->
+            <div id="canvas-container" class="flex-1 bg-slate-950">
+                <canvas id="paint-canvas"></canvas>
+            </div>
+
+            <!-- Footer: Color Palette & Stroke Weights -->
+            <div class="bg-slate-950/60 border-t border-slate-800 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                <!-- Color Swatches -->
+                <div class="flex flex-wrap gap-2.5 justify-center" id="palette">
+                    <!-- Dynamic swatches with tailwind configurations -->
+                    <div onclick="setColor('#ef4444', this)" class="w-7 h-7 rounded-full bg-red-500 cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all scale-110"></div>
+                    <div onclick="setColor('#f97316', this)" class="w-7 h-7 rounded-full bg-orange-500 cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all"></div>
+                    <div onclick="setColor('#eab308', this)" class="w-7 h-7 rounded-full bg-yellow-500 cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all"></div>
+                    <div onclick="setColor('#22c55e', this)" class="w-7 h-7 rounded-full bg-green-500 cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all"></div>
+                    <div onclick="setColor('#3b82f6', this)" class="w-7 h-7 rounded-full bg-blue-500 cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all"></div>
+                    <div onclick="setColor('#a855f7', this)" class="w-7 h-7 rounded-full bg-purple-500 cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all"></div>
+                    <div onclick="setColor('#f43f5e', this)" class="w-7 h-7 rounded-full bg-rose-500 cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all"></div>
+                    <div onclick="setColor('#ffffff', this)" class="w-7 h-7 rounded-full bg-white cursor-pointer ring-4 ring-offset-2 ring-offset-slate-950 ring-transparent transition-all"></div>
+                </div>
+
+                <!-- Weight Slider -->
+                <div class="flex items-center gap-3 w-full sm:w-48">
+                    <i class="fa-solid fa-sliders text-slate-500 text-xs"></i>
+                    <input type="range" id="brush-size" min="2" max="30" value="6" oninput="updateSizeDisplay(this.value)"
+                           class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500">
+                    <span id="size-val" class="text-xs font-mono font-bold text-slate-400 min-w-[24px] text-right">6px</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Side: Real-Time Score Engine & Leaderboard -->
+        <div class="w-full md:w-80 flex flex-col gap-3 h-auto md:h-full">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col flex-1 shadow-xl">
+                <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+                    <div class="flex items-center gap-2">
+                        <i class="fa-solid fa-trophy text-amber-400 text-sm"></i>
+                        <h2 class="font-bold tracking-tight text-sm uppercase text-slate-300">Live Leaderboard</h2>
+                    </div>
+                    <span id="player-count" class="text-xs font-bold bg-slate-950 border border-slate-800 text-slate-400 px-2 py-0.5 rounded-md">1 Online</span>
+                </div>
+
+                <!-- Player Roster List -->
+                <div id="leaderboard-list" class="space-y-2.5 flex-1 overflow-y-auto pr-1">
+                    <!-- Populated dynamically via scripts -->
+                </div>
+
+                <!-- Simulative/Self-Scoring Engine Interface -->
+                <div class="mt-4 pt-4 border-t border-slate-800">
+                    <button onclick="awardPointsSelf()" class="w-full py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold rounded-xl text-xs uppercase tracking-wider transition-all shadow-lg shadow-emerald-950/20 active:scale-95 flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-circle-check"></i> Award Me 100 Points
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Application Script Block Logic -->
+    <script>
+        let currentAction = 'create';
+        let client = null;
+        let gameState = {
+            username: '',
+            roomId: '',
+            color: '#ef4444',
+            size: 6,
+            tool: 'brush',
+            players: {}
+        };
+
+        const canvas = document.getElementById('paint-canvas');
+        const ctx = canvas.getContext('2d');
+        let isDrawing = false;
+        let lastX = 0;
+        let lastY = 0;
+
+        function setAction(action) {
+            currentAction = action;
+            const container = document.getElementById('room-input-container');
+            const roomInput = document.getElementById('room-id');
+            if(action === 'join') {
+                container.classList.remove('hidden');
+                roomInput.setAttribute('required', 'required');
+            } else {
+                container.classList.add('hidden');
+                roomInput.removeAttribute('required');
+            }
+        }
+
+        function updateSizeDisplay(val) {
+            gameState.size = val;
+            document.getElementById('size-val').innerText = `${val}px`;
+        }
+
+        function setTool(tool) {
+            gameState.tool = tool;
+            document.getElementById('tool-brush').className = tool === 'brush' ? 'w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-sm transition-all shadow-md' : 'w-9 h-9 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200 flex items-center justify-center text-sm transition-all';
+            document.getElementById('tool-eraser').className = tool === 'eraser' ? 'w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-sm transition-all shadow-md' : 'w-9 h-9 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200 flex items-center justify-center text-sm transition-all';
+        }
+
+        function setColor(hex, element) {
+            gameState.color = hex;
+            setTool('brush');
+            // Reset active ring selectors
+            const swatches = document.querySelectorAll('#palette > div');
+            swatches.forEach(swatch => swatch.classList.remove('ring-transparent', 'scale-110', 'ring-indigo-500'));
+            element.classList.add('ring-indigo-500', 'scale-110');
+        }
+
+        // Initialize Canvas Boundaries dynamically
+        function setupCanvasLayout() {
+            const container = document.getElementById('canvas-container');
+            // Save state copy before redraw
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(canvas, 0, 0);
+
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            
+            // Standardizing styles post refresh
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            
+            // Restoring context safely
+            ctx.drawImage(tempCanvas, 0, 0);
+        }
+
+        window.addEventListener('resize', setupCanvasLayout);
+
+        // Core Drawing Actions
+        function startDrawing(e) {
+            isDrawing = true;
+            const coords = getCoordinates(e);
+            [lastX, lastY] = [coords.x, coords.y];
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+            e.preventDefault();
+            
+            const coords = getCoordinates(e);
+            const currentX = coords.x;
+            const currentY = coords.y;
+
+            const drawData = {
+                fx: lastX / canvas.width,
+                fy: lastY / canvas.height,
+                tx: currentX / canvas.width,
+                ty: currentY / canvas.height,
+                color: gameState.tool === 'eraser' ? '#0b0f19' : gameState.color,
+                size: gameState.size
+            };
+
+            // Process local render line
+            renderLine(drawData.fx * canvas.width, drawData.fy * canvas.height, drawData.tx * canvas.width, drawData.ty * canvas.height, drawData.color, drawData.size);
+            
+            // Broadcast line vector to matrix swarm
+            if (client && client.connected) {
+                client.publish(`inksync/${gameState.roomId}/draw`, JSON.stringify(drawData));
+            }
+
+            [lastX, lastY] = [currentX, currentY];
+        }
+
+        function stopDrawing() { isDrawing = false; }
+
+        function getCoordinates(e) {
+            const rect = canvas.getBoundingClientRect();
+            // Checking pointer touch vs hardware click arrays
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return {
+                x: clientX - rect.left,
+                y: rect.top < 0 ? clientY : clientY - rect.top
+            };
+        }
+
+        function renderLine(fx, fy, tx, ty, color, size) {
+            ctx.beginPath();
+            ctx.moveTo(fx, fy);
+            ctx.lineTo(tx, ty);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = size;
+            ctx.stroke();
+            ctx.closePath();
+        }
+
+        function clearCanvasLocal(broadcast = false) {
+            ctx.fillStyle = '#0b0f19';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            if(broadcast && client && client.connected) {
+                client.publish(`inksync/${gameState.roomId}/clear`, JSON.stringify({}));
+            }
+        }
+
+        // Attach interface engines
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        window.addEventListener('mouseup', stopDrawing);
+
+        canvas.addEventListener('touchstart', startDrawing, { passive: false });
+        canvas.addEventListener('touchmove', draw, { passive: false });
+        window.addEventListener('touchend', stopDrawing);
+
+        // Network P2P Synchronizer Core
+        function handleLogin(event) {
+            event.preventDefault();
+            const usernameInput = document.getElementById('username').value.trim();
+            const roomInput = document.getElementById('room-id').value.trim().toLowerCase();
+
+            if (!usernameInput) return;
+
+            gameState.username = usernameInput;
+            gameState.roomId = currentAction === 'create' ? Math.random().toString(36).substring(2, 8) : roomInput;
+
+            document.getElementById('auth-screen').classList.add('hidden');
+            document.getElementById('game-screen').classList.remove('hidden');
+            document.getElementById('display-room').innerText = gameState.roomId;
+
+            setupCanvasLayout();
+            initializeMultiplayerSwarm();
+        }
+
+        function initializeMultiplayerSwarm() {
+            // Using a public test Broker over native secure WebSockets
+            client = mqtt.connect('wss://test.mosquitto.org:8081');
+
+            client.on('connect', () => {
+                // Join specific topic instances
+                client.subscribe(`inksync/${gameState.roomId}/draw`);
+                client.subscribe(`inksync/${gameState.roomId}/clear`);
+                client.subscribe(`inksync/${gameState.roomId}/presence`);
+
+                // Broadcast introduction state
+                sendPresenceUpdate(0);
+            });
+
+            client.on('message', (topic, message) => {
+                const payload = JSON.parse(message.toString());
+                
+                if (topic.endsWith('/draw')) {
+                    renderLine(
+                        payload.fx * canvas.width, 
+                        payload.fy * canvas.height, 
+                        payload.tx * canvas.width, 
+                        payload.ty * canvas.height, 
+                        payload.color, 
+                        payload.size
+                    );
+                } else if (topic.endsWith('/clear')) {
+                    clearCanvasLocal(false);
+                } else if (topic.endsWith('/presence')) {
+                    if (payload.username !== gameState.username) {
+                        // Dynamically update metadata rosters
+                        if(!gameState.players[payload.username] || gameState.players[payload.username].score < payload.score) {
+                            gameState.players[payload.username] = { score: payload.score, active: true, lastSeen: Date.now() };
+                            updateLeaderboardView();
+                        }
+                    }
+                }
+            });
+
+            // Heartbeat system to broadcast profile metrics
+            setInterval(() => {
+                if(client && client.connected) sendPresenceUpdate();
+            }, 4000);
+        }
+
+        function sendPresenceUpdate(addedScore = 0) {
+            if(!gameState.players[gameState.username]) {
+                gameState.players[gameState.username] = { score: 0, active: true, lastSeen: Date.now() };
+            }
+            gameState.players[gameState.username].score += addedScore;
+            
+            client.publish(`inksync/${gameState.roomId}/presence`, JSON.stringify({
+                username: gameState.username,
+                score: gameState.players[gameState.username].score
+            }));
+            updateLeaderboardView();
+        }
+
+        function awardPointsSelf() {
+            sendPresenceUpdate(100);
+        }
+
+        function updateLeaderboardView() {
+            const list = document.getElementById('leaderboard-list');
+            list.innerHTML = '';
+            
+            const sorted = Object.entries(gameState.players).sort((a,b) => b[1].score - a[1].score);
+            document.getElementById('player-count').innerText = `${sorted.length} Online`;
+
+            sorted.forEach(([name, meta], index) => {
+                const row = document.createElement('div');
+                const isMe = name === gameState.username;
+                
+                let medalColor = 'text-slate-400';
+                if(index === 0) medalColor = 'text-amber-400';
+                if(index === 1) medalColor = 'text-slate-300';
+                if(index === 2) medalColor = 'text-amber-600';
+
+                row.className = `flex items-center justify-between p-3 rounded-xl border transition-all ${isMe ? 'bg-indigo-600/10 border-indigo-500/30' : 'bg-slate-950/40 border-slate-800/80'} fade-in`;
+                row.innerHTML = `
+                    <div class="flex items-center gap-3 overflow-hidden">
+                        <span class="font-mono text-xs font-bold ${medalColor} w-4">#${index + 1}</span>
+                        <span class="font-medium text-sm truncate ${isMe ? 'text-indigo-300 font-bold' : 'text-slate-200'}">${name} ${isMe ? '<span class="text-[10px] uppercase tracking-wide opacity-60 font-normal">(You)</span>' : ''}</span>
+                    </div>
+                    <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">${meta.score} pts</span>
+                `;
+                list.appendChild(row);
+            });
+        }
+    </script>
+</body>
+</html>
